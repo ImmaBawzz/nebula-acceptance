@@ -1,0 +1,58 @@
+name: NebulaCore independent acceptance
+on:
+  schedule:
+    - cron: '4,14,24,34,44,54 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nebula-acceptance
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository_id == '1503847992' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    outputs:
+      records: ${{ steps.worker.outputs.records }}
+      deferred: ${{ steps.worker.outputs.deferred }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 -IB tests.py
+      - id: worker
+        env:
+          READ_TOKEN: ${{ github.token }}
+        run: python3 -IB worker.py
+  publish:
+    needs: verify
+    if: needs.verify.outputs.records != '[]' && needs.verify.outputs.records != ''
+    environment: publisher
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Validate bindings and publish only to NebulaCore
+        env:
+          RECORDS: ${{ needs.verify.outputs.records }}
+          SIGNING_KEY: ${{ secrets.NEBULA_APP_KEY }}
+        run: python3 -IB publish.py
+  health:
+    if: always()
+    needs: [verify, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - env:
+          VERIFIED: ${{ needs.verify.result }}
+          PUBLISHED: ${{ needs.publish.result }}
+          DEFERRED: ${{ needs.verify.outputs.deferred }}
+          RECORDS: ${{ needs.verify.outputs.records }}
+        run: |
+          test "$VERIFIED" = success
+          test "$DEFERRED" = '[]'
+          test -n "$RECORDS"
+          if [ "$RECORDS" = '[]' ]; then test "$PUBLISHED" = skipped; else test "$PUBLISHED" = success; fi
