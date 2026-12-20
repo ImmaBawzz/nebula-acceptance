@@ -73,7 +73,7 @@ def sandbox(src):
         "--ulimit",
         "core=0:0",
         "--tmpfs",
-        "/tmp:rw,exec,nosuid,nodev,size=128m",
+        "/tmp:rw,exec,nosuid,nodev,mode=1777,size=128m",
         "-v",
         "/usr:/usr:ro",
         "-v",
@@ -101,10 +101,13 @@ def sandbox(src):
             f.seek(0)
             return proc.returncode == 0 and f.read(256) == expected
 
-    need(
-        run("g++ --version >/dev/null && echo ready", b"ready\n"),
-        "toolchain unavailable",
+    # Diagnose runner failures with a trusted source before running any PR code.
+    probe = (
+        "test -r /src/tools/cli/nebula_tool.cpp || ls -ld /src /tmp; "
+        "printf '#include <iostream>\\nint main(){}\\n' > probe.cpp; "
+        "g++ -std=c++17 probe.cpp -o probe && ./probe"
     )
+    sp.run(base + [probe], stdin=sp.DEVNULL, check=True, timeout=55)
     reg = run(
         "g++ -std=c++17 -I/src/engine/core /src/engine/core/PluginAPI.cpp /test.cpp -o registry && exec ./registry",
         b"REGISTRY-01 REGISTRY-02\n",
